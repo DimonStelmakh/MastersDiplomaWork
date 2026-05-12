@@ -82,23 +82,21 @@ class AuthenticationService:
         """
         Трирівнева автентифікація на основі Zero Trust.
         
-        НОВА ЛОГІКА:
+        ЛОГІКА:
         
         ПЕРШИЙ ВХІД (totp_enabled = false):
-        1. Пароль ✓ → Email код (єдиний випадок 1→3) → Доступ
-        2. Після входу обов'язково налаштувати TOTP
+        1. Пароль ✓ → Email код → Доступ + обов'язкове налаштування TOTP
         
         НАСТУПНІ ВХОДИ (totp_enabled = true):
-        - Контекст підозрілий/невідомий → TOTP → (профіль сформований і аномалія) → Email
-        - Контекст ОК:
-          - Профіль НЕ сформований → Доступ (без email!)
-          - Профіль сформований, біометрія ОК → Доступ
-          - Профіль сформований, біометрія аномальна → TOTP → Email
+        - Контекст OK → ДОСТУП ОДРАЗУ (без аналізу біометрії!)
+        - Контекст підозрілий/невідомий → TOTP → біометрія → email якщо аномалія
         
         КЛЮЧОВІ ПРАВИЛА:
-        1. Email код НЕ запитується якщо профіль не сформований
-        2. Email код можливий тільки після TOTP (крім першого входу)
-        3. TOTP обов'язковий і вимагається при першому вході
+        1. Біометрія при вході аналізується ТІЛЬКИ після TOTP
+        2. Якщо контекст типовий - одразу доступ
+        3. Email код можливий тільки після TOTP (крім першого входу)
+        4. Біометричний профіль формується під час роботи в системі, 
+           а не при перевірці входу
         """
         import logging
         logger = logging.getLogger(__name__)
@@ -147,18 +145,10 @@ class AuthenticationService:
         context_is_unknown = context_result.get("is_unknown", False)
         logger.info(f"Context analysis: risk_score={context_risk_score:.3f}, suspicious={context_is_suspicious}, unknown={context_is_unknown}")
         
-        # Отримуємо інформацію про біометричний профіль
-        biometric_result = await self._analyze_login_biometrics(
-            user.id, login_data.biometric_data
-        )
-        trust_score = biometric_result.get("trust_score")
-        profile_ready = biometric_result.get("profile_ready", False)
-        
-        logger.info(f"Biometric: trust_score={trust_score}, profile_ready={profile_ready}, can_skip={biometric_result.get('can_skip_mfa')}")
-        
         # ========== ЛОГІКА РІВНІВ ==========
         
         # Випадок 1: Контекст підозрілий або невідомий → TOTP обов'язковий
+        # Біометрія буде перевірена ПІСЛЯ успішного TOTP у verify_mfa()
         if context_is_suspicious or context_is_unknown:
             reason = "unknown_context" if context_is_unknown else "suspicious_context"
             logger.info(f"Context requires TOTP: {reason}")
@@ -172,65 +162,29 @@ class AuthenticationService:
                 user_agent=user_agent
             )
         
-        # Випадок 2: Контекст ОК, профіль НЕ сформований → Доступ без email
-        if not profile_ready:
-            logger.info("Context OK, profile not ready - granting access")
-            await self._log_event(
-                user.id, EventType.LOGIN_SUCCESS,
-                {
-                    "ip": ip_address,
-                    "context_risk": context_risk_score,
-                    "profile_ready": False,
-                    "note": "Profile not ready, skipping biometric check"
-                },
-                ip_address=ip_address, user_agent=user_agent
-            )
-            return {
-                "user": user,
-                "requires_mfa": False,
-                "mfa_method": "NONE",
-                "mfa_token": None,
-                "reason": None,
-                "trust_score": trust_score,
-                "context_risk_score": context_risk_score,
-                "context_analysis": context_result
-            }
-        
-        # Випадок 3: Контекст ОК, профіль сформований, біометрія ОК → Доступ
-        if biometric_result.get("can_skip_mfa", False):
-            logger.info("Context OK, biometrics OK - granting access")
-            await self._log_event(
-                user.id, EventType.LOGIN_SUCCESS,
-                {
-                    "ip": ip_address,
-                    "context_risk": context_risk_score,
-                    "trust_score": trust_score,
-                    "biometric_verified": True
-                },
-                ip_address=ip_address, user_agent=user_agent
-            )
-            return {
-                "user": user,
-                "requires_mfa": False,
-                "mfa_method": "NONE",
-                "mfa_token": None,
-                "reason": None,
-                "trust_score": trust_score,
-                "context_risk_score": context_risk_score,
-                "context_analysis": context_result
-            }
-        
-        # Випадок 4: Контекст ОК, профіль сформований, біометрія АНОМАЛЬНА → TOTP
-        # (Email можливий тільки після TOTP!)
-        logger.info("Context OK but biometric anomaly - requiring TOTP first")
-        return await self._require_totp_verification(
-            user=user,
-            biometric_data=login_data.biometric_data,
-            context_result=context_result,
-            reason="biometric_anomaly",
-            ip_address=ip_address,
-            user_agent=user_agent
+        # Випадок 2: Контекст OK → ДОСТУП ОДРАЗУ!
+        # Біометричний аналіз при вході НЕ потрібен якщо контекст типовий
+        # Біометричні дані збираються для формування профілю під час роботи в системі
+        logger.info("Context OK - granting access immediately (no biometric check at login)")
+        await self._log_event(
+            user.id, EventType.LOGIN_SUCCESS,
+            {
+                "ip": ip_address,
+                "context_risk": context_risk_score,
+                "note": "Context OK, access granted without biometric verification"
+            },
+            ip_address=ip_address, user_agent=user_agent
         )
+        return {
+            "user": user,
+            "requires_mfa": False,
+            "mfa_method": "NONE",
+            "mfa_token": None,
+            "reason": None,
+            "trust_score": None,  # Біометрія не аналізувалась
+            "context_risk_score": context_risk_score,
+            "context_analysis": context_result
+        }
     
     async def _require_first_login_verification(
         self,
