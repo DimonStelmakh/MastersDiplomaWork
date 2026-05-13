@@ -39,3 +39,9 @@ from app.schemas.schemas import (
     MessageResponse,
     UserRole
 )
+from app.schemas.authorization_schemas import (
+       OperationInfo, OperationsListResponse,
+       OperationExecuteRequest, OperationExecuteResponse,
+       TrustTokenIssueRequest, TrustTokenIssueResponse,
+       TrustTokenInfo, TrustTokenRevokeRequest, TrustTokenListResponse
+   )

@@ -8,7 +8,7 @@ import logging
 from app.core.config import settings
 from app.core.database import engine, Base
 from app.core.redis import redis_client
-from app.api import auth_router, biometric_router, dashboard_router
+from app.api import auth_router, biometric_router, dashboard_router, authorization_router
 
 # Configure logging
 logging.basicConfig(
@@ -75,7 +75,7 @@ async def global_exception_handler(request: Request, exc: Exception):
 app.include_router(auth_router, prefix="/api")
 app.include_router(biometric_router, prefix="/api")
 app.include_router(dashboard_router, prefix="/api")
-
+app.include_router(authorization_router, prefix="/api")
 
 # Health check
 @app.get("/health")

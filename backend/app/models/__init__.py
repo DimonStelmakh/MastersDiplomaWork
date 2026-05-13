@@ -1,11 +1,9 @@
 from app.models.models import (
-    User,
-    Session,
-    BiometricData,
-    BiometricProfile,
-    SecurityEvent,
-    TrustScoreHistory,
-    UserRole,
-    EventType,
-    BiometricType
+    User, Session, BiometricData, BiometricProfile,
+    SecurityEvent, TrustScoreHistory,
+    Operation, OperationExecution, TrustToken,
+    UserRole, OperationType, ExecutionStatus, EventType,
+    VerificationMethod, BiometricType,
+    ROLE_HIERARCHY, OPERATION_OWN_MIN_ROLE, OPERATION_DELEGATED_MIN_ROLE,
+    OPERATION_RISK_THRESHOLDS
 )

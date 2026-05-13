@@ -6,7 +6,7 @@ from typing import Optional, Dict, Any
 from app.core.database import get_db
 from app.core.redis import get_redis, RedisClient
 from app.services import MonitoringService
-from app.api.deps import get_current_user, get_current_admin
+from app.api.deps import get_current_user, get_current_super_admin
 from app.models import User, EventType
 
 router = APIRouter(prefix="/dashboard", tags=["Dashboard"])
@@ -29,7 +29,7 @@ async def get_user_dashboard(
 
 @router.get("/admin")
 async def get_admin_dashboard(
-    admin: User = Depends(get_current_admin),
+    admin: User = Depends(get_current_super_admin),
     db: AsyncSession = Depends(get_db),
     redis: RedisClient = Depends(get_redis)
 ) -> Dict[str, Any]:
@@ -75,7 +75,7 @@ async def get_all_security_events(
     end_date: Optional[datetime] = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
-    admin: User = Depends(get_current_admin),
+    admin: User = Depends(get_current_super_admin),
     db: AsyncSession = Depends(get_db),
     redis: RedisClient = Depends(get_redis)
 ) -> Dict[str, Any]:

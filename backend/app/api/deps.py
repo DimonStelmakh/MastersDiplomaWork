@@ -118,3 +118,32 @@ async def get_current_admin(
             detail="Admin access required"
         )
     return user
+
+
+async def get_current_staff_or_higher(user: User = Depends(get_current_user)) -> User:
+    from app.models import UserRole, ROLE_HIERARCHY
+    try:
+        user_role = UserRole(user.role)
+    except ValueError:
+        raise HTTPException(status_code=403, detail="Invalid user role")
+    if ROLE_HIERARCHY[user_role] < ROLE_HIERARCHY[UserRole.STAFF]:
+        raise HTTPException(status_code=403, detail="Staff access required")
+    return user
+
+
+async def get_current_senior_or_higher(user: User = Depends(get_current_user)) -> User:
+    from app.models import UserRole, ROLE_HIERARCHY
+    try:
+        user_role = UserRole(user.role)
+    except ValueError:
+        raise HTTPException(status_code=403, detail="Invalid user role")
+    if ROLE_HIERARCHY[user_role] < ROLE_HIERARCHY[UserRole.SENIOR_STAFF]:
+        raise HTTPException(status_code=403, detail="Senior staff access required")
+    return user
+
+
+async def get_current_super_admin(user: User = Depends(get_current_user)) -> User:
+    from app.models import UserRole
+    if user.role != UserRole.SUPER_ADMIN.value:
+        raise HTTPException(status_code=403, detail="Super admin access required")
+    return user
