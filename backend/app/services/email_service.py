@@ -16,8 +16,24 @@ class EmailService:
         self.smtp_port = settings.smtp_port
         self.smtp_user = settings.smtp_user
         self.smtp_password = settings.smtp_password
-        self.from_email = settings.smtp_user or "noreply@pba-system.com"
-        self.from_name = "PBA Security System"
+        self.from_email = settings.smtp_from or settings.smtp_user or "noreply@pba-system.com"
+        self.from_name = settings.smtp_from_name
+        self.security = (settings.smtp_security or "auto").lower()
+        self.timeout = settings.smtp_timeout
+
+    def _tls_options(self) -> dict:
+        """
+        Параметри шифрування для aiosmtplib.
+        Порт 465 — неявний TLS (SSL одразу), 587/25 — STARTTLS.
+        """
+        mode = self.security
+        if mode == "auto":
+            mode = "ssl" if self.smtp_port == 465 else "starttls"
+        if mode == "ssl":
+            return {"use_tls": True, "start_tls": False}
+        if mode == "starttls":
+            return {"use_tls": False, "start_tls": True}
+        return {"use_tls": False, "start_tls": False}
     
     def is_configured(self) -> bool:
         return bool(self.smtp_host and self.smtp_user and self.smtp_password)
@@ -53,18 +69,22 @@ class EmailService:
                 port=self.smtp_port,
                 username=self.smtp_user,
                 password=self.smtp_password,
-                start_tls=True
+                timeout=self.timeout,
+                **self._tls_options()
             )
             
             logger.info(f"Email sent successfully to {to_email}")
             return True
             
         except Exception as e:
-            logger.error(f"Failed to send email to {to_email}: {e}")
+            logger.error(
+                f"Failed to send email to {to_email} via {self.smtp_host}:{self.smtp_port}: "
+                f"{type(e).__name__}: {e}"
+            )
             return False
     
     async def send_password_reset(self, to_email: str, username: str, reset_token: str) -> bool:
-        reset_url = f"http://localhost/reset-password?token={reset_token}"
+        reset_url = f"{settings.frontend_url.rstrip('/')}/reset-password?token={reset_token}"
         
         subject = "🔐 Скидання пароля - PBA System"
         
@@ -138,7 +158,7 @@ class EmailService:
         return await self.send_email(to_email, subject, html_content, text_content)
     
     async def send_email_verification(self, to_email: str, username: str, verification_token: str) -> bool:
-        verify_url = f"http://localhost/verify-email/{verification_token}"
+        verify_url = f"{settings.frontend_url.rstrip('/')}/verify-email/{verification_token}"
         
         subject = "✉️ Підтвердження email - PBA System"
         
@@ -262,7 +282,7 @@ class EmailService:
                     </ul>
                     
                     <p style="text-align: center;">
-                        <a href="http://localhost" class="button" style="color: white !important;">Перевірити акаунт</a>
+                        <a href="{settings.frontend_url}" class="button" style="color: white !important;">Перевірити акаунт</a>
                     </p>
                 </div>
                 <div class="footer">
@@ -367,7 +387,8 @@ class EmailService:
         reason_text = {
             "biometric_anomaly": "виявлено незвичну поведінку",
             "biometric_anomaly_after_totp": "виявлено незвичну поведінку після TOTP верифікації",
-            "suspicious_context": "виявлено підозрілий контекст входу"
+            "suspicious_context": "виявлено підозрілий контекст входу",
+            "critical_operation": "підтвердження критичної операції"
         }.get(reason, "запит додаткової верифікації")
         
         subject = "🔐 Код верифікації - PBA System"
@@ -446,7 +467,13 @@ class EmailService:
         PBA Security System | Smart Energy Lab
         """
         
-        return await self.send_email(to_email, subject, html_content, text_content)
+        sent = await self.send_email(to_email, subject, html_content, text_content)
+        if not sent and settings.email_fallback_log_codes:
+            # Демонстраційний стенд без робочого SMTP: код можна взяти з логів контейнера
+            logger.warning(
+                f"[EMAIL FALLBACK] Лист не надіслано. Код верифікації для {username}: {code}"
+            )
+        return sent
 
 
 # Global instance

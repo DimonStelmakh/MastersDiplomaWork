@@ -155,7 +155,8 @@ class BiometricAnalyzer:
                 buffer_key = f"{bio_type}_{dev_cat}"
                 buffer_data = await self.redis.get_biometric_buffer(
                     str(session_id),  # Use session_id, not user_id!
-                    buffer_key
+                    buffer_key,
+                    limit=settings.trust_window_batches  # ковзне вікно останніх пакетів
                 )
                 
                 if not buffer_data:
@@ -450,6 +451,86 @@ class BiometricAnalyzer:
         await self.db.flush()
         return profile
     
+    async def refresh_session_trust(self, user_id: UUID, session) -> Dict[str, Any]:
+        """
+        Перераховує trust_score сесії за ковзним вікном біометричних даних.
+
+        Якщо даних у сесії ще немає або для поточного типу пристрою немає
+        натренованого профілю, trust_score сесії НЕ змінюється (повертається
+        нейтральна оцінка з поясненням у полі note).
+        Використовується панеллю (кожні 10 с) і перед виконанням операцій.
+        """
+        desktop_types = ["KEYSTROKE_desktop", "MOUSE_desktop"]
+        mobile_types = ["KEYSTROKE_mobile", "TOUCH_mobile", "SENSOR_FUSION_mobile"]
+
+        has_desktop_data = False
+        has_mobile_data = False
+        for dt in desktop_types:
+            if await self.redis.get_biometric_buffer(str(session.id), dt, limit=1):
+                has_desktop_data = True
+                break
+        for dt in mobile_types:
+            if await self.redis.get_biometric_buffer(str(session.id), dt, limit=1):
+                has_mobile_data = True
+                break
+
+        if has_mobile_data and not has_desktop_data:
+            current_device = "mobile"
+        elif has_desktop_data and not has_mobile_data:
+            current_device = "desktop"
+        elif has_desktop_data and has_mobile_data:
+            current_device = "hybrid"
+        else:
+            return {
+                "current_score": 1.0, "updated": False,
+                "device_category": "unknown", "note": "no_recent_data",
+                "note_message": "Недостатньо даних для аналізу. Продовжуйте взаємодію з системою."
+            }
+
+        profile_status = await self.get_profile_status(user_id)
+        device_status = profile_status.get("device_status", {})
+        has_desktop_profile = device_status.get("desktop", {}).get("trained", False)
+        has_mobile_profile = device_status.get("mobile", {}).get("trained", False)
+        has_profile_for_device = (
+            (current_device == "desktop" and has_desktop_profile) or
+            (current_device == "mobile" and has_mobile_profile) or
+            (current_device == "hybrid" and (has_desktop_profile or has_mobile_profile))
+        )
+        if not has_profile_for_device:
+            return {
+                "current_score": 1.0, "updated": False,
+                "device_category": current_device, "note": "no_profile_for_device",
+                "note_message": f"Профіль для {('ПК' if current_device == 'desktop' else 'мобільного')} ще не сформовано."
+            }
+
+        try:
+            result = await self.analyze_behavior(
+                user_id=user_id,
+                session_id=session.id,
+                data_type=None,
+                device_category=current_device if current_device != "hybrid" else None
+            )
+        except Exception as e:
+            logger.warning(f"Trust score analysis failed: {e}")
+            cached = await self.redis.get_trust_score(str(session.id))
+            score = cached if cached is not None else session.trust_score
+            return {"current_score": score, "updated": False, "device_category": current_device}
+
+        has_analyzed_data = any(
+            s is not None for s in (result.keystroke_score, result.mouse_score,
+                                    result.touch_score, result.sensor_score)
+        )
+        if not has_analyzed_data:
+            return {
+                "current_score": 1.0, "updated": False,
+                "device_category": current_device, "note": "no_analyzed_data",
+                "note_message": "Дані збираються, але ще не проаналізовані."
+            }
+
+        # analyze_behavior уже оновив session.trust_score і кеш
+        session.trust_score = result.trust_score
+        return {"current_score": result.trust_score, "updated": True, "device_category": current_device}
+
     async def get_profile_status(self, user_id: UUID) -> Dict[str, Any]:
         """Get status of user's biometric profiles including ML training status and device readiness."""
         result = await self.db.execute(
@@ -1027,7 +1108,19 @@ class BiometricAnalyzer:
         trust_score: float,
         anomaly_details: Dict
     ):
-        """Log anomaly detection event and send alert email."""
+        """
+        Log anomaly detection event and send alert email.
+
+        Аналіз запускається кожні ~10 с, тому подія та лист обмежені за частотою:
+        запис у журнал — не частіше anomaly_event_cooldown_seconds,
+        лист — не частіше anomaly_alert_cooldown_minutes на сесію.
+        """
+        event_allowed = await self.redis.client.set(
+            f"anomaly_event_sent:{session_id}", "1",
+            ex=settings.anomaly_event_cooldown_seconds, nx=True
+        )
+        if not event_allowed:
+            return
         # Get session and user info for email
         session_result = await self.db.execute(
             select(Session).where(Session.id == session_id)
@@ -1054,8 +1147,12 @@ class BiometricAnalyzer:
         )
         self.db.add(event)
         
-        # Send email alert if user exists
-        if user and user.email:
+        # Send email alert if user exists (з обмеженням частоти)
+        alert_allowed = await self.redis.client.set(
+            f"anomaly_alert_sent:{session_id}", "1",
+            ex=settings.anomaly_alert_cooldown_minutes * 60, nx=True
+        )
+        if user and user.email and alert_allowed:
             await email_service.send_suspicious_activity_alert(
                 to_email=user.email,
                 username=user.username,

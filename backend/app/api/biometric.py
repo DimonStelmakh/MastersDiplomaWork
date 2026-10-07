@@ -172,129 +172,31 @@ async def get_current_trust_score(
     db: AsyncSession = Depends(get_db),
     redis: RedisClient = Depends(get_redis)
 ) -> Dict[str, Any]:
-    import logging
-    logger = logging.getLogger(__name__)
-    
-    analyzer = BiometricAnalyzer(db, redis)
-    
-    # First, detect device category from buffer data in THIS session
-    # Check what types of data are in the buffer
-    desktop_types = ["KEYSTROKE_desktop", "MOUSE_desktop"]
-    mobile_types = ["KEYSTROKE_mobile", "TOUCH_mobile", "SENSOR_FUSION_mobile"]
-    
-    has_desktop_data = False
-    has_mobile_data = False
-    
-    for dt in desktop_types:
-        data = await redis.get_biometric_buffer(str(session.id), dt)
-        if data:
-            has_desktop_data = True
-            break
-    
-    for dt in mobile_types:
-        data = await redis.get_biometric_buffer(str(session.id), dt)
-        if data:
-            has_mobile_data = True
-            break
-    
-    # Determine current device category
-    if has_mobile_data and not has_desktop_data:
-        current_device = "mobile"
-    elif has_desktop_data and not has_mobile_data:
-        current_device = "desktop"
-    elif has_desktop_data and has_mobile_data:
-        current_device = "hybrid"
-    else:
-        # No data in buffer yet - return neutral
-        return {
-            "current_score": 1.0,
-            "threshold": 0.7,
-            "status": "normal",
-            "session_id": str(session.id),
-            "device_category": "unknown",
-            "note": "no_recent_data",
-            "note_message": "Недостатньо даних для аналізу. Продовжуйте взаємодію з системою."
-        }
-    
-    # Check if user has trained profile for THIS device type
-    profile_status = await analyzer.get_profile_status(user.id)
-    has_desktop_profile = profile_status.get("device_status", {}).get("desktop", {}).get("trained", False)
-    has_mobile_profile = profile_status.get("device_status", {}).get("mobile", {}).get("trained", False)
-    
-    # Check if we have profile for current device
-    has_profile_for_device = (
-        (current_device == "desktop" and has_desktop_profile) or
-        (current_device == "mobile" and has_mobile_profile) or
-        (current_device == "hybrid" and (has_desktop_profile or has_mobile_profile))
-    )
-    
-    if not has_profile_for_device:
-        # No profile for this device - return 100% with note
-        return {
-            "current_score": 1.0,
-            "threshold": 0.7,
-            "status": "normal",
-            "session_id": str(session.id),
-            "device_category": current_device,
-            "note": "no_profile_for_device",
-            "note_message": f"Профіль для {('ПК' if current_device == 'desktop' else 'мобільного')} ще не сформовано."
-        }
-    
-    # Analyze recent behavior
-    try:
-        analysis_result = await analyzer.analyze_behavior(
-            user_id=user.id,
-            session_id=session.id,
-            data_type=None,
-            device_category=current_device if current_device != "hybrid" else None
-        )
-        
-        score = analysis_result.trust_score
-        
-        # Check if we actually analyzed any data
-        has_analyzed_data = (
-            analysis_result.keystroke_score is not None or
-            analysis_result.mouse_score is not None or
-            analysis_result.touch_score is not None or
-            analysis_result.sensor_score is not None
-        )
-        
-        if not has_analyzed_data:
-            return {
-                "current_score": 1.0,
-                "threshold": 0.7,
-                "status": "normal",
-                "session_id": str(session.id),
-                "device_category": current_device,
-                "note": "no_analyzed_data",
-                "note_message": "Дані збираються, але ще не проаналізовані."
-            }
-        
-        # Update session trust score
-        session.trust_score = score
-        await db.commit()
-        
-        # Cache the score
-        await redis.set_trust_score(str(session.id), score)
-        
-    except Exception as e:
-        logger.warning(f"Trust score analysis failed: {e}")
-        cached_score = await redis.get_trust_score(str(session.id))
-        score = cached_score if cached_score else session.trust_score
+    """Поточний trust_score сесії (перераховується за ковзним вікном)."""
+    from app.core.config import settings
 
-    critical_threshold = 0.5
-    warning_threshold = 0.7
-    
-    status = "normal"
-    if score < critical_threshold:
-        status = "critical"
-    elif score < warning_threshold:
+    analyzer = BiometricAnalyzer(db, redis)
+    result = await analyzer.refresh_session_trust(user.id, session)
+    await db.commit()
+
+    score = result["current_score"]
+    threshold = settings.trust_score_threshold
+    if score >= threshold:
+        status = "normal"
+    elif score >= 0.5:
         status = "warning"
-    
-    return {
+    else:
+        status = "critical"
+
+    response = {
         "current_score": score,
-        "threshold": critical_threshold,
+        "threshold": threshold,
         "status": status,
         "session_id": str(session.id),
-        "device_category": current_device
+        "device_category": result.get("device_category"),
     }
+    if result.get("note"):
+        response["status"] = "normal"
+        response["note"] = result["note"]
+        response["note_message"] = result.get("note_message")
+    return response

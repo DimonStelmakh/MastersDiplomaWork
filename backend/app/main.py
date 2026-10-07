@@ -9,6 +9,7 @@ from app.core.config import settings
 from app.core.database import engine, Base
 from app.core.redis import redis_client
 from app.api import auth_router, biometric_router, dashboard_router, authorization_router
+from app.core.bootstrap import run_bootstrap
 
 # Configure logging
 logging.basicConfig(
@@ -31,6 +32,9 @@ async def lifespan(app: FastAPI):
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     logger.info("Database tables ready")
+
+    # Стартові дані: довідник операцій і початковий SUPER_ADMIN
+    await run_bootstrap()
     
     yield
     
@@ -52,9 +56,11 @@ app = FastAPI(
 )
 
 # CORS middleware
+cors_origins = [o.strip() for o in settings.cors_origins.split(",") if o.strip()] or ["*"]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # Configure for production
+    allow_origins=cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

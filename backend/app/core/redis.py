@@ -68,11 +68,15 @@ class RedisClient:
             f"bio_buffer:{session_id}:{data_type}",
             json.dumps(data)
         )
+        # Обмежуємо розмір буфера останніми 500 пакетами
+        await self.client.ltrim(f"bio_buffer:{session_id}:{data_type}", -500, -1)
         # Keep buffer for 1 hour
         await self.client.expire(f"bio_buffer:{session_id}:{data_type}", 3600)
     
-    async def get_biometric_buffer(self, session_id: str, data_type: str) -> list:
-        data = await self.client.lrange(f"bio_buffer:{session_id}:{data_type}", 0, -1)
+    async def get_biometric_buffer(self, session_id: str, data_type: str, limit: Optional[int] = None) -> list:
+        """Повертає пакети з буфера сесії; limit — лише останні N (ковзне вікно)."""
+        start = -limit if limit else 0
+        data = await self.client.lrange(f"bio_buffer:{session_id}:{data_type}", start, -1)
         return [json.loads(item) for item in data]
     
     async def clear_biometric_buffer(self, session_id: str, data_type: str):

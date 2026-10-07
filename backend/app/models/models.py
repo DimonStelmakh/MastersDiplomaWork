@@ -81,14 +81,33 @@ OPERATION_DELEGATED_MIN_ROLE = {
     OperationType.TYPE_D: UserRole.SENIOR_STAFF,  # SENIOR_STAFF + токен від SUPER_ADMIN
 }
 
-# Поріг trust_score, нижче якого операція потребує реаутентифікації.
-# Перевіряється незалежно від використання токену делегування.
-OPERATION_RISK_THRESHOLDS = {
-    OperationType.TYPE_A: 0.30,
-    OperationType.TYPE_B: 0.50,
-    OperationType.TYPE_C: 0.70,
-    OperationType.TYPE_D: 0.85,
+# Політика повторної автентифікації (step-up) для типів операцій.
+# Перевіряється незалежно від шляху отримання дозволу (власна роль чи токен).
+#   "none"            — достатньо ролі, trust_score не перевіряється (TYPE_A, TYPE_B)
+#   "below_threshold" — TOTP, якщо trust_score сесії < TRUST_SCORE_THRESHOLD (TYPE_C)
+#   "always"          — TOTP завжди; якщо ще й trust_score < порогу — TOTP + код з пошти (TYPE_D)
+# Поріг той самий, що й для виявлення аномалій під час сесії (settings.trust_score_threshold).
+OPERATION_REAUTH_POLICY = {
+    OperationType.TYPE_A: "none",
+    OperationType.TYPE_B: "none",
+    OperationType.TYPE_C: "below_threshold",
+    OperationType.TYPE_D: "always",
 }
+
+
+def required_reauth_methods(op_type: "OperationType", trust_score: float, threshold: float) -> list:
+    """
+    Повертає перелік методів повторної автентифікації, потрібних перед
+    виконанням операції. Порожній список — повторна автентифікація не потрібна.
+    """
+    policy = OPERATION_REAUTH_POLICY[op_type]
+    below = trust_score < threshold
+    if policy == "none":
+        return []
+    if policy == "below_threshold":
+        return ["TOTP"] if below else []
+    # "always"
+    return ["TOTP", "EMAIL_CODE"] if below else ["TOTP"]
 
 
 class ExecutionStatus(str, enum.Enum):
@@ -128,6 +147,9 @@ class EventType(str, enum.Enum):
     TRUST_TOKEN_USED = "TRUST_TOKEN_USED"
     TRUST_TOKEN_REVOKED = "TRUST_TOKEN_REVOKED"
     TRUST_TOKEN_EXPIRED = "TRUST_TOKEN_EXPIRED"
+    ROLE_CHANGED = "ROLE_CHANGED"
+    REAUTH_SUCCESS = "REAUTH_SUCCESS"
+    REAUTH_FAILED = "REAUTH_FAILED"
 
 
 class VerificationMethod(str, enum.Enum):
