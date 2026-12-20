@@ -106,7 +106,24 @@ export interface ExecuteResult {
   role_path: string | null;
   requires_reauth: boolean;
   reauth_method: string | null;
+  reauth_methods?: string[];
   details: Record<string, unknown>;
+}
+
+export interface ReauthStart {
+  challenge_id: string;
+  methods: string[]; // TOTP, EMAIL_CODE
+  operation_id: string;
+  operation_name: string;
+  expires_in: number;
+}
+
+export interface ReauthVerify {
+  verified: boolean;
+  operation_id?: string | null;
+  valid_for_seconds?: number | null;
+  errors: string[];
+  attempts_left?: number | null;
 }
 
 export interface TrustTokenInfo {
@@ -322,6 +339,20 @@ class ZtApi {
     return this.request<ExecuteResult>("/auth/operations/execute", {
       method: "POST",
       body: JSON.stringify(body),
+    });
+  }
+
+  reauthStart(operationId: string) {
+    return this.request<ReauthStart>("/auth/operations/reauth/start", {
+      method: "POST",
+      body: JSON.stringify({ operation_id: operationId }),
+    });
+  }
+
+  reauthVerify(challengeId: string, codes: { totp_code?: string; email_code?: string }) {
+    return this.request<ReauthVerify>("/auth/operations/reauth/verify", {
+      method: "POST",
+      body: JSON.stringify({ challenge_id: challengeId, ...codes }),
     });
   }
 

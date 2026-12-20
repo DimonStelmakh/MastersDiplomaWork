@@ -58,6 +58,8 @@ export const EVENT_LABELS: Record<string, { text: string; tone: Tone }> = {
   TRUST_TOKEN_REVOKED: { text: "Токен відкликано", tone: "slate" },
   TRUST_TOKEN_EXPIRED: { text: "Токен прострочено", tone: "slate" },
   ROLE_CHANGED: { text: "Змінено роль", tone: "violet" },
+  REAUTH_SUCCESS: { text: "Повторна автентифікація успішна", tone: "green" },
+  REAUTH_FAILED: { text: "Повторна автентифікація невдала", tone: "red" },
 };
 
 export const ROLES = ["STUDENT", "STAFF", "SENIOR_STAFF", "SUPER_ADMIN"] as const;
@@ -69,11 +71,39 @@ export const ROLE_LABELS: Record<string, string> = {
   SUPER_ADMIN: "Суперадміністратор",
 };
 
-export const OP_TYPES: Record<string, { label: string; tone: Tone; threshold: number; own: string; delegated: string }> = {
-  TYPE_A: { label: "A · Базові", tone: "green", threshold: 0.3, own: "STUDENT", delegated: "STUDENT" },
-  TYPE_B: { label: "B · Просунуті", tone: "blue", threshold: 0.5, own: "STAFF", delegated: "STAFF" },
-  TYPE_C: { label: "C · Критичні", tone: "amber", threshold: 0.7, own: "SENIOR_STAFF", delegated: "STAFF" },
-  TYPE_D: { label: "D · Адміністративні", tone: "red", threshold: 0.85, own: "SUPER_ADMIN", delegated: "SENIOR_STAFF" },
+// Поріг довіри сесії — той самий, що й для виявлення аномалій (TRUST_SCORE_THRESHOLD на бекенді)
+export const TRUST_THRESHOLD = 0.7;
+
+export const OP_TYPES: Record<string, { label: string; tone: Tone; policy: string; own: string; delegated: string }> = {
+  TYPE_A: { label: "A · Базові", tone: "green", policy: "не потрібна", own: "STUDENT", delegated: "STUDENT" },
+  TYPE_B: { label: "B · Просунуті", tone: "blue", policy: "не потрібна", own: "STAFF", delegated: "STAFF" },
+  TYPE_C: {
+    label: "C · Критичні",
+    tone: "amber",
+    policy: `TOTP, якщо trust < ${TRUST_THRESHOLD}`,
+    own: "SENIOR_STAFF",
+    delegated: "STAFF",
+  },
+  TYPE_D: {
+    label: "D · Адміністративні",
+    tone: "red",
+    policy: `завжди TOTP; при trust < ${TRUST_THRESHOLD} — ще й код з пошти`,
+    own: "SUPER_ADMIN",
+    delegated: "SENIOR_STAFF",
+  },
+};
+
+export const REAUTH_METHOD_LABELS: Record<string, string> = {
+  TOTP: "код із застосунку-автентифікатора",
+  EMAIL_CODE: "код з пошти",
+};
+
+export const REAUTH_ERRORS: Record<string, string> = {
+  invalid_totp_code: "Невірний TOTP-код.",
+  invalid_email_code: "Невірний код з пошти.",
+  challenge_not_found_or_expired: "Час на підтвердження минув. Почніть заново.",
+  reauth_not_required: "Повторна автентифікація для цієї операції зараз не потрібна.",
+  operation_not_found: "Операцію не знайдено.",
 };
 
 export const DECISION_REASONS: Record<string, string> = {
@@ -89,7 +119,8 @@ export const DECISION_REASONS: Record<string, string> = {
   operation_not_found: "Операцію не знайдено.",
   operation_disabled: "Операція вимкнена в довіднику.",
   invalid_operation_type: "Некоректний тип операції в довіднику.",
-  trust_below_threshold: "Trust score сесії нижчий за поріг цієї операції.",
+  trust_below_threshold: "Довіра сесії нижча за поріг — підтвердіть, що це ви.",
+  reauth_always_required: "Адміністративна операція завжди вимагає підтвердження.",
 };
 
 export const fmtDateTime = (iso: string | null | undefined) =>

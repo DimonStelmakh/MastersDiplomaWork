@@ -1,8 +1,24 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { Ban, CircleCheck, CircleX, Play, RefreshCw, ShieldAlert, Ticket } from "lucide-react";
-import { api, type ExecuteResult, type IssuedToken, type Operation, type TrustTokenInfo } from "../lib/api";
+import { Ban, CircleCheck, CircleX, KeyRound, Play, RefreshCw, ShieldAlert, Ticket } from "lucide-react";
+import {
+  api,
+  type ExecuteResult,
+  type IssuedToken,
+  type Operation,
+  type ReauthStart,
+  type TrustTokenInfo,
+} from "../lib/api";
 import { useRequireUser } from "../lib/context";
-import { DECISION_REASONS, OP_TYPES, ROLE_LABELS, fmtDateTime } from "../lib/labels";
+import {
+  DECISION_REASONS,
+  OP_TYPES,
+  REAUTH_ERRORS,
+  REAUTH_METHOD_LABELS,
+  ROLE_LABELS,
+  TRUST_THRESHOLD,
+  fmtDateTime,
+  fmtPercent,
+} from "../lib/labels";
 import { Alert, Badge, Button, Card, Field, Spinner, errorText } from "../components/ui";
 
 const TYPE_ORDER = ["TYPE_A", "TYPE_B", "TYPE_C", "TYPE_D"];
@@ -22,14 +38,19 @@ function ResultPanel({ result }: { result: ExecuteResult }) {
     );
   }
   if (result.status === "REAUTH_REQUIRED") {
+    const methods = result.reauth_methods?.length ? result.reauth_methods : [result.reauth_method ?? "TOTP"];
+    const trust = typeof result.details?.trust_score === "number" ? (result.details.trust_score as number) : null;
     return (
       <Alert tone="amber">
         <div className="flex items-start gap-2">
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
           <div>
-            <b>Потрібна повторна автентифікація</b> ({result.reauth_method === "EMAIL_CODE" ? "код з email" : "TOTP"}).{" "}
+            <b>Потрібна повторна автентифікація:</b> {methods.map((m) => REAUTH_METHOD_LABELS[m] ?? m).join(" + ")}.{" "}
             {DECISION_REASONS[result.reason ?? ""] ?? result.reason}
-            <div className="mt-1 text-xs">Токен делегування (якщо був) не витрачено.</div>
+            <div className="mt-1 text-xs">
+              {trust !== null && <>Довіра сесії: {fmtPercent(trust)} (поріг {fmtPercent(TRUST_THRESHOLD, 0)}). </>}
+              Токен делегування (якщо був) не витрачено.
+            </div>
           </div>
         </div>
       </Alert>
@@ -44,6 +65,116 @@ function ResultPanel({ result }: { result: ExecuteResult }) {
         </div>
       </div>
     </Alert>
+  );
+}
+
+/** Повторна автентифікація (step-up) перед операцією: коди → повтор операції. */
+function ReauthBox({ operationId, onVerified }: { operationId: string; onVerified: () => Promise<void> }) {
+  const [challenge, setChallenge] = useState<ReauthStart | null>(null);
+  const [totp, setTotp] = useState("");
+  const [emailCode, setEmailCode] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const start = async () => {
+    setError(null);
+    setBusy(true);
+    try {
+      setChallenge(await api.reauthStart(operationId));
+    } catch (e) {
+      const msg = errorText(e);
+      setError(REAUTH_ERRORS[msg] ?? msg);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const verify = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!challenge) return;
+    setError(null);
+    setBusy(true);
+    try {
+      const res = await api.reauthVerify(challenge.challenge_id, {
+        totp_code: challenge.methods.includes("TOTP") ? totp.trim() : undefined,
+        email_code: challenge.methods.includes("EMAIL_CODE") ? emailCode.trim() : undefined,
+      });
+      if (res.verified) {
+        setChallenge(null);
+        await onVerified();
+      } else {
+        const msgs = res.errors.map((x) => REAUTH_ERRORS[x] ?? x).join(" ");
+        if (res.attempts_left === 0) {
+          setChallenge(null);
+          setError(`${msgs} Спроби вичерпано — почніть заново.`);
+        } else {
+          setError(`${msgs} Залишилось спроб: ${res.attempts_left}.`);
+        }
+      }
+    } catch (err) {
+      const msg = errorText(err);
+      setError(REAUTH_ERRORS[msg] ?? msg);
+      setChallenge(null);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!challenge) {
+    return (
+      <div className="mt-2 space-y-2">
+        <Button size="sm" variant="secondary" onClick={start} disabled={busy}>
+          <KeyRound className="h-3.5 w-3.5" /> Підтвердити й виконати
+        </Button>
+        {error && <Alert tone="red">{error}</Alert>}
+      </div>
+    );
+  }
+
+  return (
+    <form onSubmit={verify} className="mt-2 space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
+      {challenge.methods.includes("EMAIL_CODE") && (
+        <p className="text-xs text-slate-600">Код надіслано на вашу пошту. Він дійсний 10 хвилин.</p>
+      )}
+      <div className="grid gap-2 sm:grid-cols-2">
+        {challenge.methods.includes("TOTP") && (
+          <Field
+            label="TOTP-код"
+            value={totp}
+            onChange={(e) => setTotp(e.target.value)}
+            required
+            autoFocus
+            inputMode="numeric"
+            maxLength={6}
+            placeholder="000000"
+            autoComplete="one-time-code"
+            className="text-center tracking-widest"
+          />
+        )}
+        {challenge.methods.includes("EMAIL_CODE") && (
+          <Field
+            label="Код з пошти"
+            value={emailCode}
+            onChange={(e) => setEmailCode(e.target.value)}
+            required
+            autoFocus={!challenge.methods.includes("TOTP")}
+            inputMode="numeric"
+            maxLength={6}
+            placeholder="000000"
+            className="text-center tracking-widest"
+          />
+        )}
+      </div>
+      {error && <Alert tone="red">{error}</Alert>}
+      <div className="flex gap-2">
+        <Button type="submit" size="sm" disabled={busy}>
+          Підтвердити
+        </Button>
+        <Button type="button" size="sm" variant="ghost" onClick={() => setChallenge(null)}>
+          Скасувати
+        </Button>
+      </div>
+    </form>
   );
 }
 
@@ -204,7 +335,8 @@ export default function Operations() {
       <div>
         <h1 className="text-xl font-semibold">Операції та делегування</h1>
         <p className="mt-1 text-sm text-slate-600">
-          Кожен запит перевіряється за роллю (RBAC), токеном делегування та поточним trust score сесії. Ваша роль:{" "}
+          Кожен запит перевіряється за роллю (RBAC), токеном делегування та поточною довірою сесії, яка
+          перераховується за поведінковою біометрією в момент виконання. Ваша роль:{" "}
           <b>{ROLE_LABELS[user.role] ?? user.role}</b>.
         </p>
       </div>
@@ -218,7 +350,7 @@ export default function Operations() {
                 <th className="pb-1 font-medium">Тип операцій</th>
                 <th className="pb-1 font-medium">Самостійно — від ролі</th>
                 <th className="pb-1 font-medium">За токеном — від ролі</th>
-                <th className="pb-1 font-medium">Поріг trust score</th>
+                <th className="pb-1 font-medium">Повторна автентифікація перед виконанням</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -229,7 +361,7 @@ export default function Operations() {
                   </td>
                   <td className="py-1.5">{ROLE_LABELS[OP_TYPES[t].own]}</td>
                   <td className="py-1.5">{ROLE_LABELS[OP_TYPES[t].delegated]}</td>
-                  <td className="py-1.5 tabular-nums">{OP_TYPES[t].threshold.toFixed(2)}</td>
+                  <td className="py-1.5">{OP_TYPES[t].policy}</td>
                 </tr>
               ))}
             </tbody>
@@ -268,6 +400,9 @@ export default function Operations() {
                       {results[op.id] && (
                         <div className="mt-2">
                           <ResultPanel result={results[op.id]} />
+                          {results[op.id].status === "REAUTH_REQUIRED" && (
+                            <ReauthBox operationId={op.id} onVerified={() => execute(op)} />
+                          )}
                         </div>
                       )}
                     </div>

@@ -13,15 +13,20 @@ import {
 import { Copy, Fingerprint, Gauge, History, Keyboard, Laptop, Monitor, Shield, Smartphone } from "lucide-react";
 import { api, type DeviceStatus, type TrustScore, type UserDashboard } from "../lib/api";
 import { useRequireUser, useZt } from "../lib/context";
-import { EVENT_LABELS, ROLE_LABELS, fmtDateTime, fmtPercent, type Tone } from "../lib/labels";
+import { EVENT_LABELS, ROLE_LABELS, TRUST_THRESHOLD, fmtDateTime, fmtPercent, type Tone } from "../lib/labels";
 import { Alert, Badge, Button, Card, Field, Modal, Progress, Spinner, errorText } from "../components/ui";
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Filler, Tooltip);
 
 type TrustView = { score: number; status: string; note?: string };
 
-function toTrustView(score: number, hasProfile: boolean): TrustView {
-  const status = score >= 0.85 ? "normal" : score >= 0.7 ? "warning" : "critical";
+// Ті самі межі, що й на бекенді (/biometric/trust-score): поріг аномалії — normal/warning, 0.5 — critical
+function trustStatus(score: number, threshold: number) {
+  return score >= threshold ? "normal" : score >= 0.5 ? "warning" : "critical";
+}
+
+function toTrustView(score: number, hasProfile: boolean, threshold: number): TrustView {
+  const status = trustStatus(score, threshold);
   return { score, status, note: hasProfile ? undefined : "no_profile" };
 }
 
@@ -344,7 +349,13 @@ export default function Dashboard() {
       setData(d);
       setUser(d.user);
       const ds = d.profile_status?.device_status;
-      setTrust(toTrustView(d.current_trust_score, !!(ds?.desktop?.trained || ds?.mobile?.trained)));
+      setTrust(
+        toTrustView(
+          d.current_trust_score,
+          !!(ds?.desktop?.trained || ds?.mobile?.trained),
+          d.trust_score_threshold ?? TRUST_THRESHOLD,
+        ),
+      );
       setError(null);
     } catch (e) {
       setError(errorText(e));
@@ -489,7 +500,11 @@ export default function Dashboard() {
                   <td className="py-1.5 font-mono text-xs">{s.ip_address || "—"}</td>
                   <td
                     className={`py-1.5 tabular-nums ${
-                      s.trust_score >= 0.85 ? "text-emerald-700" : s.trust_score >= 0.7 ? "text-amber-700" : "text-rose-700"
+                      {
+                        normal: "text-emerald-700",
+                        warning: "text-amber-700",
+                        critical: "text-rose-700",
+                      }[trustStatus(s.trust_score, data.trust_score_threshold ?? TRUST_THRESHOLD)]
                     }`}
                   >
                     {fmtPercent(s.trust_score, 0)}
