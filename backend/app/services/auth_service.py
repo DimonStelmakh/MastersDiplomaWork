@@ -555,7 +555,7 @@ class AuthenticationService:
             weights = {"KEYSTROKE": 0.7, "MOUSE": 0.3}
         else:
             # Mobile: weight all three equally-ish (keystroke most important)
-            weights = {"KEYSTROKE": 0.5, "TOUCH": 0.3, "SENSOR_FUSION": 0.2}
+            weights = {"TOUCH": 0.5, "SENSOR_FUSION": 0.3, "KEYSTROKE": 0.2}
         
         total_weight = sum(weights.get(t, 0.5) for t, _ in scores)
         combined_score = sum(weights.get(t, 0.5) * s for t, s in scores) / total_weight

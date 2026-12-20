@@ -439,3 +439,26 @@ class OperationExecution(Base):
     user = relationship("User", back_populates="operation_executions")
     session = relationship("Session", back_populates="operation_executions")
     token = relationship("TrustToken", foreign_keys=[token_id])
+
+# ============================================================================
+# РЕЄСТР ML-МОДЕЛЕЙ (ЗАРЕЗЕРВОВАНО)
+# ============================================================================
+
+class MLModel(Base):
+    """
+    Реєстр версій ML-моделей (зарезервовано).
+
+    У поточній версії навчені моделі серіалізуються в biometric_profiles
+    (profile_data) окремо для кожного користувача, каналу й типу пристрою.
+    Таблиця ml_models зарезервована під централізований реєстр версій
+    моделей: тип, шлях до файлу, точність, версія, час навчання, активність.
+    """
+    __tablename__ = "ml_models"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    model_type = Column(String(50), unique=True, nullable=False)
+    model_path = Column(String(255))
+    accuracy = Column(Float)
+    version = Column(String(50))
+    trained_at = Column(DateTime, server_default=func.now())
+    is_active = Column(Boolean, default=True)

@@ -1039,7 +1039,7 @@ class BiometricAnalyzer:
         
         # Weights matching auth_service.py
         if has_mobile and not has_desktop:
-            weights = {"KEYSTROKE": 0.5, "TOUCH": 0.3, "SENSOR_FUSION": 0.2}
+            weights = {"TOUCH": 0.5, "SENSOR_FUSION": 0.3, "KEYSTROKE": 0.2}
         else:
             weights = {"KEYSTROKE": 0.7, "MOUSE": 0.3}
         

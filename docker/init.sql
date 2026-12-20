@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS users (
     username VARCHAR(50) UNIQUE NOT NULL,
     email VARCHAR(255) UNIQUE NOT NULL,
     password_hash VARCHAR(255) NOT NULL,
-    role VARCHAR(20) DEFAULT 'USER',
+    role VARCHAR(20) DEFAULT 'STUDENT',
     is_active BOOLEAN DEFAULT TRUE,
     is_verified BOOLEAN DEFAULT FALSE,
     email_verification_token VARCHAR(255),
@@ -102,13 +102,6 @@ CREATE INDEX IF NOT EXISTS idx_sessions_token ON sessions(session_token);
 CREATE INDEX IF NOT EXISTS idx_biometric_data_user ON biometric_data(user_id, data_type);
 CREATE INDEX IF NOT EXISTS idx_security_events_user ON security_events(user_id, timestamp);
 
--- Insert default admin user (password: Admin123!)
-INSERT INTO users (username, email, password_hash, role, is_active, is_verified)
-VALUES (
-    'admin',
-    'admin@example.com',
-    '$2b$12$DF8bq3nMZaQlFyb15ni7HewmhgX0t5DW6Veqar9TQsYvxwkjZhk5y',
-    'ADMIN',
-    TRUE,
-    TRUE
-) ON CONFLICT (username) DO NOTHING;
+-- Початкового суперадміністратора (SUPER_ADMIN) створює застосунок під час
+-- старту зі змінних BOOTSTRAP_ADMIN_* (див. .env.example), тому пароль
+-- адміністратора не зберігається в репозиторії.
